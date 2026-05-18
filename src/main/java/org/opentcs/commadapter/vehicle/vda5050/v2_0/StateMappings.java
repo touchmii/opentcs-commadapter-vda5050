@@ -3,6 +3,10 @@
 package org.opentcs.commadapter.vehicle.vda5050.v2_0;
 
 import static java.util.Objects.requireNonNull;
+import static org.opentcs.commadapter.vehicle.vda5050.v2_0.ErrorTypes.NO_ROUTE_ERROR;
+import static org.opentcs.commadapter.vehicle.vda5050.v2_0.ErrorTypes.ORDER_ERROR;
+import static org.opentcs.commadapter.vehicle.vda5050.v2_0.ErrorTypes.ORDER_UPDATE_ERROR;
+import static org.opentcs.commadapter.vehicle.vda5050.v2_0.ErrorTypes.VALIDATION_ERROR;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -174,6 +178,24 @@ public class StateMappings {
     requireNonNull(state, "state");
 
     return Objects.toString(state.isPaused(), null);
+  }
+
+  /**
+   * Indicates whether the vehicle rejects an order based on the errors reported in the given state
+   * message.
+   *
+   * @param state The state message.
+   * @return Whether the vehicle rejects an order.
+   */
+  public static boolean vehicleRejectsOrder(State state) {
+    return state.getErrors().stream().anyMatch(StateMappings::isOrderRejectionWarning);
+  }
+
+  private static boolean isOrderRejectionWarning(ErrorEntry error) {
+    return switch (error.getErrorType()) {
+      case VALIDATION_ERROR, NO_ROUTE_ERROR, ORDER_ERROR, ORDER_UPDATE_ERROR -> true;
+      default -> false;
+    };
   }
 
   private static boolean hasPendingMovement(State state) {

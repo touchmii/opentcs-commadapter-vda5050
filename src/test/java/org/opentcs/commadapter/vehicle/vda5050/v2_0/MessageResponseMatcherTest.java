@@ -9,17 +9,26 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.opentcs.commadapter.vehicle.vda5050.v2_0.ErrorTypes.NO_ROUTE_ERROR;
+import static org.opentcs.commadapter.vehicle.vda5050.v2_0.ErrorTypes.ORDER_ERROR;
+import static org.opentcs.commadapter.vehicle.vda5050.v2_0.ErrorTypes.ORDER_UPDATE_ERROR;
+import static org.opentcs.commadapter.vehicle.vda5050.v2_0.ErrorTypes.VALIDATION_ERROR;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
-import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.opentcs.commadapter.vehicle.vda5050.v2_0.action.CancelOrder;
+import org.opentcs.commadapter.vehicle.vda5050.v2_0.action.Drop;
+import org.opentcs.commadapter.vehicle.vda5050.v2_0.action.Pick;
+import org.opentcs.commadapter.vehicle.vda5050.v2_0.action.StartCharging;
+import org.opentcs.commadapter.vehicle.vda5050.v2_0.message.common.Action;
+import org.opentcs.commadapter.vehicle.vda5050.v2_0.message.common.BlockingType;
 import org.opentcs.commadapter.vehicle.vda5050.v2_0.message.instantactions.InstantActions;
 import org.opentcs.commadapter.vehicle.vda5050.v2_0.message.order.Order;
 import org.opentcs.commadapter.vehicle.vda5050.v2_0.message.state.ActionState;
@@ -43,7 +52,6 @@ public class MessageResponseMatcherTest {
   private Consumer<Order> sendOrderCallback;
   private Consumer<InstantActions> sendInstantActionsCallback;
   private Consumer<OrderAssociation> orderAcceptedCallback;
-  private Consumer<OrderAssociation> orderRejectedCallback;
 
   private MovementCommand dummyCommand;
 
@@ -53,13 +61,12 @@ public class MessageResponseMatcherTest {
     sendOrderCallback = mock(Consumer.class);
     sendInstantActionsCallback = mock(Consumer.class);
     orderAcceptedCallback = mock(Consumer.class);
-    orderRejectedCallback = mock(Consumer.class);
     messageResponseMatcher = new MessageResponseMatcher(
         "test",
         sendOrderCallback,
         sendInstantActionsCallback,
         orderAcceptedCallback,
-        orderRejectedCallback
+        0
     );
     messageResponseMatcher.onStateMessage(newState());
     dummyCommand = mock(MovementCommand.class);
@@ -112,7 +119,7 @@ public class MessageResponseMatcherTest {
   }
 
   @Test
-  public void retrySendingOrderIfItIsNotAcknowleged() {
+  public void retrySendingOrderIfItIsNotAcknowledged() {
     Order orderNone = new Order("", 0L, List.of(), List.of());
     Order order1 = new Order("order1", 0L, List.of(), List.of());
 
@@ -126,18 +133,11 @@ public class MessageResponseMatcherTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"validationError", "noRouteError", "orderError", "orderUpdateError"})
+  @ValueSource(strings = {VALIDATION_ERROR, NO_ROUTE_ERROR, ORDER_ERROR, ORDER_UPDATE_ERROR})
   public void suppressOrderRepetitionOnOrderRejection(String errorType) {
     Order order = new Order("some-order", 0L, List.of(), List.of());
     State state = newState();
-    state.setErrors(
-        List.of(
-            new ErrorEntry(
-                errorType,
-                ErrorLevel.WARNING
-            )
-        )
-    );
+    state.setErrors(List.of(new ErrorEntry(errorType, ErrorLevel.WARNING)));
 
     messageResponseMatcher.enqueueCommand(order, dummyCommand);
     messageResponseMatcher.onStateMessage(state);
@@ -151,14 +151,7 @@ public class MessageResponseMatcherTest {
     Order order = new Order("some-order", 0L, List.of(), List.of());
     InstantActions action = new InstantActions();
     State state = stateWithOperatingMode(OperatingMode.MANUAL);
-    state.setErrors(
-        List.of(
-            new ErrorEntry(
-                "validationError",
-                ErrorLevel.WARNING
-            )
-        )
-    );
+    state.setErrors(List.of(new ErrorEntry(VALIDATION_ERROR, ErrorLevel.WARNING)));
 
     messageResponseMatcher.onStateMessage(state);
     messageResponseMatcher.enqueueAction(action);
@@ -166,14 +159,58 @@ public class MessageResponseMatcherTest {
     verify(sendInstantActionsCallback, never()).accept(action);
   }
 
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1, 5, 10, 20_000})
+  public void ignoreOrderRejectionsUntilMaximumIsReached(int ignoredRejectionsCount) {
+    // Initialize a new MessageResponseMatcher for this test, configuring it to ignore a specific
+    // maximum number of consecutive rejections.
+    MessageResponseMatcher ignoringMessageResponseMatcher = new MessageResponseMatcher(
+        "test",
+        sendOrderCallback,
+        sendInstantActionsCallback,
+        orderAcceptedCallback,
+        ignoredRejectionsCount
+    );
+    ignoringMessageResponseMatcher.onStateMessage(newState());
+
+    // Enqueue a single order.
+    ignoringMessageResponseMatcher.enqueueCommand(
+        new Order("some-order", 0L, List.of(), List.of()),
+        dummyCommand
+    );
+
+    // The order should have been sent once immediately.
+    verify(sendOrderCallback, times(1)).accept(any());
+
+    // The order should be resent as a reaction to each state message indicating a rejection.
+    for (int i = 0; i < ignoredRejectionsCount; i++) {
+      ignoringMessageResponseMatcher.onStateMessage(
+          newState().setErrors(List.of(new ErrorEntry(VALIDATION_ERROR, ErrorLevel.WARNING)))
+      );
+    }
+    verify(sendOrderCallback, times(ignoredRejectionsCount + 1)).accept(any());
+
+    // Once the maximum number of ignored rejections is reached, the order should not be resent
+    // any more.
+    ignoringMessageResponseMatcher.onStateMessage(
+        newState().setErrors(List.of(new ErrorEntry(VALIDATION_ERROR, ErrorLevel.WARNING)))
+    );
+    verify(sendOrderCallback, times(ignoredRejectionsCount + 1)).accept(any());
+  }
+
   @Test
-  public void waitForInstantActionAckknowlegmentBeforeSendingNextOrder() {
+  public void waitForInstantActionAcknowledgementBeforeSendingNextMessage() {
     InstantActions action1 = new InstantActions();
     action1.setHeaderId(1L);
+    action1.setActions(List.of(new Action(Pick.ACTION_TYPE, "action1", BlockingType.HARD)));
     InstantActions action2 = new InstantActions();
     action2.setHeaderId(2L);
+    action2.setActions(List.of(new Action(Drop.ACTION_TYPE, "action2", BlockingType.HARD)));
     InstantActions action3 = new InstantActions();
     action3.setHeaderId(3L);
+    action3.setActions(
+        List.of(new Action(StartCharging.ACTION_TYPE, "action3", BlockingType.HARD))
+    );
 
     messageResponseMatcher.enqueueAction(action1);
     messageResponseMatcher.enqueueAction(action2);
@@ -183,15 +220,69 @@ public class MessageResponseMatcherTest {
     verify(sendInstantActionsCallback, never()).accept(action2);
     verify(sendInstantActionsCallback, never()).accept(action3);
 
+    messageResponseMatcher.onStateMessage(newState());
+
+    // The instant action is repeated if the vehicle does not reflect it as accepted in its state.
+    verify(sendInstantActionsCallback, times(2)).accept(action1);
+    verify(sendInstantActionsCallback, never()).accept(action2);
+    verify(sendInstantActionsCallback, never()).accept(action3);
+
     messageResponseMatcher.onStateMessage(stateAcceptingInstantAction(action1));
 
-    verify(sendInstantActionsCallback, times(1)).accept(action1);
+    verify(sendInstantActionsCallback, times(2)).accept(action1);
     verify(sendInstantActionsCallback, times(1)).accept(action2);
     verify(sendInstantActionsCallback, never()).accept(action3);
 
     messageResponseMatcher.onStateMessage(stateAcceptingInstantAction(action2));
 
+    verify(sendInstantActionsCallback, times(2)).accept(action1);
+    verify(sendInstantActionsCallback, times(1)).accept(action2);
+    verify(sendInstantActionsCallback, times(1)).accept(action3);
+  }
+
+  @Test
+  public void waitForCancelOrderCompletionBeforeSendingNextMessage() {
+    InstantActions action1 = new InstantActions();
+    action1.setHeaderId(1L);
+    action1.setActions(List.of(new Action(CancelOrder.ACTION_TYPE, "action1", BlockingType.HARD)));
+    InstantActions action2 = new InstantActions();
+    action2.setHeaderId(2L);
+    action2.setActions(List.of(new Action(CancelOrder.ACTION_TYPE, "action2", BlockingType.HARD)));
+    InstantActions action3 = new InstantActions();
+    action3.setHeaderId(3L);
+    action3.setActions(List.of(new Action(CancelOrder.ACTION_TYPE, "action3", BlockingType.HARD)));
+
+    messageResponseMatcher.enqueueAction(action1);
+    messageResponseMatcher.enqueueAction(action2);
+    messageResponseMatcher.enqueueAction(action3);
+
     verify(sendInstantActionsCallback, times(1)).accept(action1);
+    verify(sendInstantActionsCallback, never()).accept(action2);
+    verify(sendInstantActionsCallback, never()).accept(action3);
+
+    messageResponseMatcher.onStateMessage(newState());
+
+    // The cancelOrder is repeated if the vehicle does not reflect it as accepted in its state.
+    verify(sendInstantActionsCallback, times(2)).accept(action1);
+    verify(sendInstantActionsCallback, never()).accept(action2);
+    verify(sendInstantActionsCallback, never()).accept(action3);
+
+    messageResponseMatcher.onStateMessage(stateAcceptingInstantAction(action1));
+
+    // The cancelOrder is repeated if the vehicle has accepted but not completed it yet.
+    verify(sendInstantActionsCallback, times(3)).accept(action1);
+    verify(sendInstantActionsCallback, never()).accept(action2);
+    verify(sendInstantActionsCallback, never()).accept(action3);
+
+    messageResponseMatcher.onStateMessage(stateCompletingInstantAction(action1));
+
+    verify(sendInstantActionsCallback, times(3)).accept(action1);
+    verify(sendInstantActionsCallback, times(1)).accept(action2);
+    verify(sendInstantActionsCallback, never()).accept(action3);
+
+    messageResponseMatcher.onStateMessage(stateCompletingInstantAction(action2));
+
+    verify(sendInstantActionsCallback, times(3)).accept(action1);
     verify(sendInstantActionsCallback, times(1)).accept(action2);
     verify(sendInstantActionsCallback, times(1)).accept(action3);
   }
@@ -255,7 +346,22 @@ public class MessageResponseMatcherTest {
                 )
                     .setActionType(action.getActionType())
             )
-            .collect(Collectors.toList())
+            .toList()
+    );
+    return state;
+  }
+
+  private State stateCompletingInstantAction(
+      InstantActions actions
+  ) {
+    State state = newState();
+    state.getActionStates().addAll(
+        actions.getActions().stream()
+            .map(
+                action -> new ActionState(action.getActionId(), ActionStatus.FINISHED)
+                    .setActionType(action.getActionType())
+            )
+            .toList()
     );
     return state;
   }

@@ -9,10 +9,11 @@ import java.util.Objects;
 import java.util.Queue;
 import java.util.function.Consumer;
 import javax.annotation.Nonnull;
+import org.opentcs.commadapter.vehicle.vda5050.v1_1.action.CancelOrder;
 import org.opentcs.commadapter.vehicle.vda5050.v1_1.message.common.Action;
 import org.opentcs.commadapter.vehicle.vda5050.v1_1.message.instantactions.InstantActions;
 import org.opentcs.commadapter.vehicle.vda5050.v1_1.message.order.Order;
-import org.opentcs.commadapter.vehicle.vda5050.v1_1.message.state.ErrorEntry;
+import org.opentcs.commadapter.vehicle.vda5050.v1_1.message.state.ActionStatus;
 import org.opentcs.commadapter.vehicle.vda5050.v1_1.message.state.OperatingMode;
 import org.opentcs.commadapter.vehicle.vda5050.v1_1.message.state.State;
 import org.opentcs.drivers.vehicle.MovementCommand;
@@ -30,7 +31,7 @@ public class MessageResponseMatcher {
    */
   private final String commAdapterName;
   /**
-   * Queue for requests that need to be send to the vehicle.
+   * Queue for requests that need to be sent to the vehicle.
    */
   private final Queue<Object> requests = new ArrayDeque<>();
   /**
@@ -46,9 +47,15 @@ public class MessageResponseMatcher {
    */
   private final Consumer<OrderAssociation> orderAcceptedCallback;
   /**
-   * The callback for when an order was rejected by the vehicle.
+   * The maximum number of consecutive state messages that indicate a rejection of the current
+   * order/message before we consider the rejection to be permanent and stop retrying.
    */
-  private final Consumer<OrderAssociation> orderRejectedCallback;
+  private final int maxIgnoredRejectionsCount;
+  /**
+   * The number of consecutive state messages that indicate a rejection of the current order/message
+   * we have received so far.
+   */
+  private int consecutiveRejectionsCount;
   /**
    * Flag indicating whether this comm adapter may currently send requests to the vehicle.
    * If false, all enqueued requests will stay in the queue until the flag becomes true.
@@ -62,7 +69,9 @@ public class MessageResponseMatcher {
    * @param sendOrderCallback The callback for sending the next order.
    * @param sendInstantActionsCallback The callback for sending instant actions.
    * @param orderAcceptedCallback The callback for when the order is accepted by the vehicle.
-   * @param orderRejectedCallback The callback for when the vehicle rejects an order.
+   * @param maxIgnoredRejectionsCount The maximum number of consecutive state messages that
+   * indicate a rejection of the current order/message before we consider the rejection to be
+   * permanent and stop retrying.
    */
   public MessageResponseMatcher(
       @Nonnull
@@ -73,15 +82,14 @@ public class MessageResponseMatcher {
       Consumer<InstantActions> sendInstantActionsCallback,
       @Nonnull
       Consumer<OrderAssociation> orderAcceptedCallback,
-      @Nonnull
-      Consumer<OrderAssociation> orderRejectedCallback
+      int maxIgnoredRejectionsCount
   ) {
     this.commAdapterName = requireNonNull(commAdapterName, "commAdapterName");
     this.sendOrderCallback = requireNonNull(sendOrderCallback, "sendOrderCallback");
     this.sendInstantActionsCallback
         = requireNonNull(sendInstantActionsCallback, "sendInstantActionsCallback");
     this.orderAcceptedCallback = requireNonNull(orderAcceptedCallback, "orderAcceptedCallback");
-    this.orderRejectedCallback = requireNonNull(orderRejectedCallback, "orderRejectedCallback");
+    this.maxIgnoredRejectionsCount = maxIgnoredRejectionsCount;
   }
 
   public void enqueueCommand(Order order, MovementCommand command) {
@@ -114,10 +122,13 @@ public class MessageResponseMatcher {
    */
   public void clear() {
     requests.clear();
+    consecutiveRejectionsCount = 0;
   }
 
-  public void onStateMessage(@Nonnull
-  State state) {
+  public void onStateMessage(
+      @Nonnull
+      State state
+  ) {
     requireNonNull(state, "state");
 
     sendingAllowed = state.getOperatingMode() == OperatingMode.AUTOMATIC
@@ -128,18 +139,19 @@ public class MessageResponseMatcher {
       return;
     }
 
-    if (vehicleRejectedOrder(state)) {
-      if (currentRequest instanceof OrderAssociation) {
-        orderRejectedCallback.accept((OrderAssociation) currentRequest);
-      }
-
-      LOG.warn(
-          "{}: Vehicle indicates order rejection. Last request sent to it was: {}",
-          commAdapterName,
-          currentRequest
-      );
+    if (StateMappings.vehicleRejectsOrder(state)) {
+      consecutiveRejectionsCount++;
     }
-    else if (requestAccepted(currentRequest, state)) {
+    else {
+      consecutiveRejectionsCount = 0;
+    }
+    if (consecutiveRejectionsCount > maxIgnoredRejectionsCount) {
+      // Don't do anything - the vehicle cannot continue processing the drive order. We will wait
+      // for this to be resolved via order withdrawal and a new initial order message.
+      return;
+    }
+
+    if (requestAcknowledged(currentRequest, state)) {
       requests.poll();
       if (currentRequest instanceof OrderAssociation) {
         OrderAssociation order = (OrderAssociation) currentRequest;
@@ -157,28 +169,12 @@ public class MessageResponseMatcher {
     }
   }
 
-  private boolean vehicleRejectedOrder(State state) {
-    return state.getErrors().stream().anyMatch(this::isOrderRejectionWarning);
-  }
-
-  private boolean isOrderRejectionWarning(ErrorEntry error) {
-    switch (error.getErrorType()) {
-      case "validationError":
-      case "noRouteError":
-      case "orderError":
-      case "orderUpdateError":
-        return true;
-      default:
-        return false;
-    }
-  }
-
-  private boolean requestAccepted(Object request, State state) {
+  private boolean requestAcknowledged(Object request, State state) {
     if (request instanceof OrderAssociation) {
       return orderAccepted(((OrderAssociation) request).getOrder(), state);
     }
     else if (request instanceof InstantActions) {
-      return instantActionsAccepted((InstantActions) request, state);
+      return instantActionsAcknowledged((InstantActions) request, state);
     }
     else {
       LOG.warn(
@@ -226,13 +222,33 @@ public class MessageResponseMatcher {
         && Objects.equals(state.getOrderUpdateId(), order.getOrderUpdateId());
   }
 
-  private boolean instantActionsAccepted(InstantActions instantAction, State state) {
+  private boolean instantActionsAcknowledged(InstantActions instantAction, State state) {
     return instantAction.getInstantActions().stream()
-        .allMatch(action -> actionAccepted(action, state));
+        .allMatch(action -> {
+          // In case of a cancelOrder action, we actually wait for the vehicle to accept AND
+          // COMPLETE the action. Not doing this can lead to situations in which we send another
+          // order while the vehicle is still processing the cancelOrder, and the vehicle then
+          // immediately cancelling that new order.
+          if (Objects.equals(action.getActionType(), CancelOrder.ACTION_TYPE)) {
+            return cancelOrderAcceptedAndCompleted(action, state);
+          }
+          else {
+            return actionAccepted(action, state);
+          }
+        });
   }
 
   private boolean actionAccepted(Action action, State state) {
     return state.getActionStates().stream()
         .anyMatch(actionState -> actionState.getActionId().equals(action.getActionId()));
+  }
+
+  private boolean cancelOrderAcceptedAndCompleted(Action action, State state) {
+    return state.getActionStates().stream()
+        .filter(actionState -> actionState.getActionId().equals(action.getActionId()))
+        .anyMatch(
+            actionState -> actionState.getActionStatus() == ActionStatus.FINISHED
+                || actionState.getActionStatus() == ActionStatus.FAILED
+        );
   }
 }

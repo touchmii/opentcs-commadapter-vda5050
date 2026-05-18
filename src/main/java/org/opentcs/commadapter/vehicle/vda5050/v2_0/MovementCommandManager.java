@@ -3,6 +3,7 @@
 package org.opentcs.commadapter.vehicle.vda5050.v2_0;
 
 import static java.util.Objects.requireNonNull;
+import static org.opentcs.commadapter.vehicle.vda5050.v2_0.ObjectProperties.PROPKEY_VEHICLE_LASTNODEID_REQUIRED_FOR_MOVEMENT_COMPLETION;
 import static org.opentcs.commadapter.vehicle.vda5050.v2_0.ObjectProperties.PROPKEY_VEHICLE_MOVEMENT_COMMAND_COMPLETED_CONDITION;
 
 import com.google.inject.assistedinject.Assisted;
@@ -28,15 +29,11 @@ import org.opentcs.commadapter.vehicle.vda5050.v2_0.message.state.NodeState;
 import org.opentcs.commadapter.vehicle.vda5050.v2_0.message.state.State;
 import org.opentcs.data.model.Vehicle;
 import org.opentcs.drivers.vehicle.MovementCommand;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * Tracks the progress of movement commands and reports back finished ones.
  */
 public class MovementCommandManager {
-
-  private static final Logger LOG = LoggerFactory.getLogger(MovementCommandManager.class);
 
   /**
    * A list of currently tracked orders.
@@ -46,6 +43,10 @@ public class MovementCommandManager {
    * The movement command completed condition.
    */
   private final MovementCommandCompletedCondition completedCondition;
+  /**
+   * Whether lastNodeId should be considered for determining whether a movement command is complete.
+   */
+  private final boolean lastNodeIdRequiredForMovementCompletion;
 
   /**
    * Construct a new MovementCommandManager.
@@ -61,6 +62,9 @@ public class MovementCommandManager {
     this.completedCondition = PropertyExtractions.getMovementCommandCompletedCondition(
         PROPKEY_VEHICLE_MOVEMENT_COMMAND_COMPLETED_CONDITION, vehicle
     ).orElse(MovementCommandCompletedCondition.EDGE_AND_NODE);
+    this.lastNodeIdRequiredForMovementCompletion = PropertyExtractions.getPropertyBoolean(
+        PROPKEY_VEHICLE_LASTNODEID_REQUIRED_FOR_MOVEMENT_COMPLETION, vehicle
+    ).orElse(false);
   }
 
   /**
@@ -110,23 +114,6 @@ public class MovementCommandManager {
     }
   }
 
-  /**
-   * Fails the current movement command and removes it from this instance.
-   *
-   * @param callback The callback for failed movement commands.
-   */
-  public void failCurrentCommand(
-      @Nonnull
-      Consumer<MovementCommand> callback
-  ) {
-    if (!trackedOrders.isEmpty()) {
-      callback.accept(trackedOrders.poll().getCommand());
-    }
-    else {
-      LOG.debug("No commands to fail");
-    }
-  }
-
   private boolean checkForCompletionAndReport(
       OrderAssociation association,
       State state,
@@ -141,13 +128,17 @@ public class MovementCommandManager {
     }
   }
 
-  private boolean orderComplete(OrderAssociation assocation, State state) {
-    return movementComplete(assocation, state)
-        && (!assocation.getCommand().isFinalMovement()
-            || actionsComplete(assocation.getOrder(), state));
+  private boolean orderComplete(OrderAssociation association, State state) {
+    return movementComplete(association, state)
+        && (!association.getCommand().isFinalMovement()
+            || actionsComplete(association.getOrder(), state));
   }
 
   private boolean movementComplete(OrderAssociation association, State state) {
+    if (!lastNodeIdPlausibleForMovementCompletion(state)) {
+      return false;
+    }
+
     if (association.getCommand().isFinalMovement()) {
       return edgesComplete(association.getOrder(), state)
           && nodesComplete(association.getOrder(), state);
@@ -160,6 +151,22 @@ public class MovementCommandManager {
         return edgesComplete(association.getOrder(), state)
             && nodesComplete(association.getOrder(), state);
     }
+  }
+
+  private boolean lastNodeIdPlausibleForMovementCompletion(State state) {
+    if (!lastNodeIdRequiredForMovementCompletion) {
+      return true;
+    }
+
+    // lastNodeId is acceptable if it matches the name of any remaining destination point on the
+    // route that has already been released to the vehicle.
+    return trackedOrders.stream()
+        .anyMatch(
+            association -> Objects.equals(
+                association.getCommand().getStep().getDestinationPoint().getName(),
+                state.getLastNodeId()
+            )
+        );
   }
 
   private boolean edgesComplete(Order order, State state) {

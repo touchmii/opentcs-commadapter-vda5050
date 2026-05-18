@@ -9,10 +9,16 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.matchesPattern;
 import static org.hamcrest.Matchers.nullValue;
+import static org.opentcs.commadapter.vehicle.vda5050.v1_1.ErrorTypes.NO_ROUTE_ERROR;
+import static org.opentcs.commadapter.vehicle.vda5050.v1_1.ErrorTypes.ORDER_ERROR;
+import static org.opentcs.commadapter.vehicle.vda5050.v1_1.ErrorTypes.ORDER_UPDATE_ERROR;
+import static org.opentcs.commadapter.vehicle.vda5050.v1_1.ErrorTypes.VALIDATION_ERROR;
 
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.opentcs.commadapter.vehicle.vda5050.v1_1.message.state.ActionState;
 import org.opentcs.commadapter.vehicle.vda5050.v1_1.message.state.ActionStatus;
 import org.opentcs.commadapter.vehicle.vda5050.v1_1.message.state.BatteryState;
@@ -315,6 +321,14 @@ public class StateMappingsTest {
 
     String result = StateMappings.toPausedPropertyValue(state);
     assertThat(result, is("true"));
+  }
+
+  @ParameterizedTest()
+  @ValueSource(strings = {VALIDATION_ERROR, NO_ROUTE_ERROR, ORDER_ERROR, ORDER_UPDATE_ERROR})
+  public void recognizeOrderRejection(String errorType) {
+    state.setErrors(List.of(new ErrorEntry(errorType, ErrorLevel.WARNING)));
+
+    assertThat(StateMappings.vehicleRejectsOrder(state), is(true));
   }
 
   private State createState() {

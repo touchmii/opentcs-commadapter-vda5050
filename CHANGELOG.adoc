@@ -21,6 +21,55 @@ toc::[]
 == Unreleased
 
 * Changes affecting developers:
+** Update SLF4J to 2.0.18.
+** Update Jackson to 2.21.3.
+
+== Version 0.32 (2026-04-08)
+
+* New features and enhancements:
+** Allow configuration of names and QoS levels for all MQTT topics used for communication with the vehicle.
+   While the topic names and QoS levels are given in the VDA5050 specification, users may still want to be able to deviate from these for their own use cases.
+
+== Version 0.31 (2026-03-19)
+
+* New features and enhancements:
+** Allow a rejection reported by the vehicle to be ignored for a configurable number of consecutive state messages before considering the rejection to be definitive.
+   This allows handling edge cases in which a rejection was based on a transient vehicle state.
+** Optionally mark route steps as completed only if `lastNodeId` also reflects any of the upcoming points on the vehicle's route.
+* Fixes:
+** Do not send a new order to the vehicle while it is still processing a _cancelOrder_ action, which can lead to the new order being canceled.
+* Changes affecting developers:
+** Update Gradle wrapper to 8.14.4.
+** Update JUnit to 6.0.3.
+** Update AssertJ to 3.27.7.
+** Update ApprovalTests to 29.0.0.
+** Update Mockito to 5.23.0.
+** Update Spotless to 8.3.0.
+** Update Jackson to 2.21.1.
+
+== Version 0.30 (2026-02-24)
+
+* Fixes:
+** Ensure that, once a vehicle reports that it rejects an order, the corresponding movement command is never reported as completed to the kernel, even if the vehicle later reports it as completed.
+   This avoids situations in which the kernel assigns a new transport order to the vehicle when it should actually wait for a withdrawal.
+
+== Version 0.29 (2026-02-02)
+
+* New features and enhancements:
+** Improve thread-safety of MQTT client handling.
+** Provide deviation policies that allow the kernel to take VDA5050 deviation properties into account for position resolution.
+* Changes affecting developers:
+** Update openTCS baseline dependency to 7.2.0.
+
+== Version 0.28 (2026-01-20)
+
+* New features and enhancements:
+** Avoid discarding of messages:
+   Remove explicit setting of maximum in-flight messages to 1 and set QoS 0 for all subscribed topics.
+
+== Version 0.27 (2026-01-14)
+
+* Changes affecting developers:
 ** Update openTCS baseline dependency to 7.0.1.
 
 == Version 0.26 (2025-12-18)

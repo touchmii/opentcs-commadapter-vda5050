@@ -28,6 +28,69 @@ public interface ObjectProperties {
    */
   String PROPKEY_VEHICLE_VERSION = "vda5050:version";
   /**
+   * The key of the property containing the MQTT topic prefix for this vehicle.
+   */
+  String PROPKEY_VEHICLE_TOPIC_PREFIX = "vda5050:topicPrefix";
+  /**
+   * The key of the property containing the name of the topic to subscribe to for receiving
+   * connection messages from the vehicle. The value is appended to the vehicle's topic prefix.
+   */
+  String PROPKEY_VEHICLE_TOPIC_CONNECTION_NAME = "vda5050:topicConnectionName";
+  /**
+   * The key of the property containing the QoS level to use for subscribing to the connection
+   * topic.
+   */
+  String PROPKEY_VEHICLE_TOPIC_CONNECTION_QOS = "vda5050:topicConnectionQos";
+  /**
+   * The key of the property containing the name of the topic to subscribe to for receiving state
+   * messages from the vehicle. The value is appended to the vehicle's topic prefix.
+   */
+  String PROPKEY_VEHICLE_TOPIC_STATE_NAME = "vda5050:topicStateName";
+  /**
+   * The key of the property containing the QoS level to use for subscribing to the state topic.
+   */
+  String PROPKEY_VEHICLE_TOPIC_STATE_QOS = "vda5050:topicStateQos";
+  /**
+   * The key of the property containing the name of the topic to subscribe to for receiving
+   * visualization messages from the vehicle. The value is appended to the vehicle's topic prefix.
+   */
+  String PROPKEY_VEHICLE_TOPIC_VISU_NAME = "vda5050:topicVisualizationName";
+  /**
+   * The key of the property containing the QoS level to use for subscribing to the visualization
+   * topic.
+   */
+  String PROPKEY_VEHICLE_TOPIC_VISU_QOS = "vda5050:topicVisualizationQos";
+  /**
+   * The key of the property containing the name of the topic to subscribe to for receiving
+   * factsheet messages from the vehicle. The value is appended to the vehicle's topic prefix.
+   */
+  String PROPKEY_VEHICLE_TOPIC_FACTSHEET_NAME = "vda5050:topicFactsheetName";
+  /**
+   * The key of the property containing the QoS level to use for subscribing to the factsheet
+   * topic.
+   */
+  String PROPKEY_VEHICLE_TOPIC_FACTSHEET_QOS = "vda5050:topicFactsheetQos";
+  /**
+   * The key of the property containing the name of the topic to publish order messages to. The
+   * value is appended to the vehicle's topic prefix.
+   */
+  String PROPKEY_VEHICLE_TOPIC_ORDER_NAME = "vda5050:topicOrderName";
+  /**
+   * The key of the property containing the QoS level to use for publishing order messages to the
+   * order topic.
+   */
+  String PROPKEY_VEHICLE_TOPIC_ORDER_QOS = "vda5050:topicOrderQos";
+  /**
+   * The key of the property containing the name of the topic to publish instant action messages to.
+   * The value is appended to the vehicle's topic prefix.
+   */
+  String PROPKEY_VEHICLE_TOPIC_INSTANT_ACTIONS_NAME = "vda5050:topicInstantActionsName";
+  /**
+   * The key of the property containing the QoS level to use for publishing instant action messages
+   * to the instant actions topic.
+   */
+  String PROPKEY_VEHICLE_TOPIC_INSTANT_ACTIONS_QOS = "vda5050:topicInstantActionsQos";
+  /**
    * Default map id for this vehicle.
    */
   String PROPKEY_VEHICLE_MAP_ID = "vda5050:mapId";
@@ -89,17 +152,23 @@ public interface ObjectProperties {
   String PROPKEY_VEHICLE_MOVEMENT_COMMAND_COMPLETED_CONDITION
       = "vda5050:movementCommandCompletedCondition";
   /**
+   * The key of the vehicle property indicating whether the vehicle's lastNodeId needs to be checked
+   * for movement completion, too.
+   */
+  String PROPKEY_VEHICLE_LASTNODEID_REQUIRED_FOR_MOVEMENT_COMPLETION
+      = "vda5050:lastNodeIdRequiredForMovementCompletion";
+  /**
    * The key of the vehicle property containing the distance that is added to the extended
    * deviation range of a node.
    */
-  String PROPKEY_VEHICLE_EXTEDNED_DEVIATION_RANGE_PADDING = "vda5050:extendedDeviationRangePadding";
+  String PROPKEY_VEHICLE_EXTENDED_DEVIATION_RANGE_PADDING = "vda5050:extendedDeviationRangePadding";
   /**
    * The prefix for vehicle properties that define the support status of optional parameters in
    * order messages.
    */
   String PROPKEY_VEHICLE_OPTIONAL_ORDER_PARAMETER_PREFIX = "vda5050:optionalParams.order";
   /**
-   * The key of the vehicle property containing the maximum distance (in mm)) that should be covered
+   * The key of the vehicle property containing the maximum distance (in mm) that should be covered
    * by the movement commands the vehicle receives in advance.
    */
   String PROPKEY_VEHICLE_MAX_DISTANCE_IN_ADVANCE = "vda5050:maxDistanceBase";
@@ -108,6 +177,11 @@ public interface ObjectProperties {
    * should be extended to include the vehicle's current position.
    */
   String PROPKEY_VEHICLE_DEVIATION_EXTENSION_TRIGGER = "vda5050:deviationExtensionTrigger";
+  /**
+   * The key of the vehicle property containing the maximum number of ignored consecutive
+   * rejections.
+   */
+  String PROPKEY_VEHICLE_MAX_IGNORED_REJECTIONS = "vda5050:maxIgnoredRejections";
   /**
    * The key property containing a list of executable action tags.
    */
